@@ -13,12 +13,12 @@ LISTE = "id,name,aliases,birth_date,countries,sanctions,schema\nFX-1,Viktor Zame
         "FX-2,Orlam Shipping FZE,Orlam Maritime,,xx,Programme fictif B,Company\nFX-3,Moussa Diarrassoubakar,,1975,xx,Programme fictif A,Person\n"
 
 
-def executer():
+def executer(mdp: str | None = None):
     base.initialiser()
     with base.lecture() as c:
         if c.execute("SELECT 1 FROM utilisateurs").fetchone():
             raise SystemExit("La base n'est pas vide : la démonstration n'a pas été chargée.")
-    mdp, gens = secrets.token_urlsafe(12), {}
+    mdp, gens = mdp or secrets.token_urlsafe(12), {}
     m.initialiser(m.UtilisateurIn(email="admin@demo.example", nom="Admin Démo", role="admin", mdp=mdp), Response())
     for role, nom in (("admin", "Admin Démo"), ("analyste", "Analyste Démo"), ("valideur", "Valideur Démo"), ("direction", "Direction Démo"), ("lecteur", "Lecteur Démo")):
         email = f"{role}@demo.example"

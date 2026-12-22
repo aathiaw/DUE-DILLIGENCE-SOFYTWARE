@@ -330,7 +330,7 @@ const A = {
   sortir: async () => { await api("POST", "/deconnexion"); S = null; entree(); },
   imprimer: () => print(),
   zone: (id, v) => { zone = v; afficher(true); },
-  zonesExport: () => { const d = dialogue("Exporter plusieurs zones", h`<div class="large tags">${Object.keys(R.zones).map(z => coche(z, z, multi.size ? multi.has(z) : true))}</div>`, async f => { multi = new Set(Object.keys(f).filter(z => f[z])); if (!multi.size) throw new Error("Choisissez au moins une zone."); location.assign("/api/exports/zones?zones=" + [...multi].join(",")); }, "Exporter en CSV"); return d; },
+  zonesExport: () => { const d = dialogue("Exporter plusieurs zones", h`<div class="large tags">${Object.keys(R.zones).map(z => coche(z, z, multi.size ? multi.has(z) : true))}</div>`, async f => { multi = new Set(Object.keys(f).filter(z => f[z])); if (!multi.size) throw new Error("Choisissez au moins une zone."); const a = document.createElement("a"); a.href = "/api/exports/zones?zones=" + [...multi].join(","); a.download = ""; document.body.append(a); a.click(); a.remove(); }, "Exporter en CSV"); return d; },
   tiersNouveau: () => dialogue("Nouveau tiers", formTiers(), async d => { const r = await api("POST", "/tiers", nTiers(d)); location.hash = `#/tiers/${r.id}/synthese`; }, "Créer le tiers"),
   tiersModifier: () => dialogue("Modifier le tiers", formTiers(page.tiers), d => api("PUT", "/tiers/" + T(), nTiers(d))),
   tiersSupprimer: () => dialogue(`Supprimer définitivement ${page.tiers.nom} ?`, motif(), async d => { await api("DELETE", "/tiers/" + T(), d); location.hash = "#/tiers"; }, "Supprimer"),
@@ -428,5 +428,6 @@ async function afficher(surPlace) {
 }
 A.recharger = () => afficher();
 addEventListener("hashchange", () => afficher());
+addEventListener("veritas:session", () => demarrer()); // changement de compte dans la version d'essai (demo-web)
 async function demarrer() { try { await session(); } catch { S = null; return entree(); } await afficher(); }
 demarrer();

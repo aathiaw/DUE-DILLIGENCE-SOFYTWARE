@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Veritas, version d'essai</title>
+<meta name="claude:search" content="Version d'essai de Veritas, une application de due diligence et de gestion des risques tiers. On y instruit des dossiers, filtre des listes de sanctions, traite des alertes et rend des décisions en changeant de rôle. Interface sombre avec menu latéral, tableaux et scores. Données fictives. Autres noms : KYC, conformité, screening de tiers.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<style>
+#essai{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--bleu);color:#fff;font-size:13px}
+#essai[hidden]{display:none}#essai p{flex:1 1 320px}
+#essai label{display:flex;gap:8px;align-items:center;color:#fff;font-size:13px}#essai select{width:auto;margin:0;padding:5px 8px;background:var(--fond)}
+#essai button{border:1px solid #fff9;background:none;color:#fff;border-radius:7px;padding:5px 10px;font:500 13px Inter;cursor:pointer}
+#attente{display:grid;gap:14px;margin-top:22px}#attente progress{width:100%;accent-color:var(--bleu)}
+</style>
+</head>
+<body>
+<!--ICONES-->
+<div id="essai" hidden>
+  <p>Version d'essai, données fictives. Tout reste dans votre navigateur : n'y saisissez pas de données réelles.</p>
+  <label>Tester en tant que <select id="compte"><option value="analyste">Analyste</option><option value="valideur">Valideur</option><option value="direction">Direction</option><option value="admin">Administrateur</option><option value="lecteur">Lecteur</option></select></label>
+  <button type="button" id="raz">Réinitialiser</button>
+</div>
+<div id="app"><main class="entree"><div class="carte"><div class="marque"><div><b>VERITAS</b><small>Due diligence et risques tiers</small></div></div>
+  <div id="attente"><p>L'application complète se charge dans votre navigateur. Le premier chargement peut prendre une minute.</p><progress id="avance" max="100" value="0" aria-label="Chargement"></progress><p id="etape" class="doux" role="status">Démarrage</p></div></div></main></div>
+<div id="annonce" role="status" aria-live="polite"></div>
+<script type="module" src="essai.js"></script>
+</body>
+</html>

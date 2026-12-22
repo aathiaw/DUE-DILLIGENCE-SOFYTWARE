@@ -18,6 +18,14 @@ DD_DATA_DIR=./data-demo uvicorn app.main:app --port 8000
 
 La deuxième commande affiche les comptes et leur mot de passe. Ouvrez ensuite http://localhost:8000.
 
+## Version d'essai dans le navigateur
+
+`demo-web/` construit une page statique qui exécute l'application réelle dans le navigateur, sans serveur, avec des données fictives. Elle sert à la découverte : pas de PostgreSQL, de recherche OSINT ni de chiffrement, et chaque visiteur a sa propre copie des données.
+
+```bash
+python demo-web/construire.py ./essai
+```
+
 ## Installer sur un serveur
 
 Il faut un serveur Linux avec [Docker](https://docs.docker.com/engine/install/), les ports 80 et 443 libres et, pour un accès depuis Internet, un nom de domaine qui pointe vers ce serveur.
