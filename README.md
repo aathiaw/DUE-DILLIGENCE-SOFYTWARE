@@ -18,35 +18,70 @@ DD_DATA_DIR=./data-demo uvicorn app.main:app --port 8000
 
 La deuxième commande affiche les comptes et leur mot de passe. Ouvrez ensuite http://localhost:8000.
 
-## Démarrer pour un usage réel
+## Installer sur un serveur
 
-1. Lancez `uvicorn app.main:app --port 8000` sur une base vide, puis créez le compte administrateur dans le navigateur. Faites-le avant d'exposer l'application : la première personne à ouvrir la page crée ce compte.
-2. Dans **Référentiel**, importez au moins une liste de sanctions et notez les pays où vous travaillez.
-3. Dans **Utilisateurs**, créez un analyste et un valideur : une même personne ne peut pas instruire et valider un dossier.
-
-## Base de données
-
-L'application utilise PostgreSQL dès que `DATABASE_URL` est défini, et crée ses tables au premier démarrage. Sans cette variable, elle utilise un fichier SQLite local, pratique pour un essai.
-
-**Tout installer avec Docker** (base et application) : copiez `.env.exemple` vers `.env`, renseignez le mot de passe, puis lancez :
+Il faut un serveur Linux avec [Docker](https://docs.docker.com/engine/install/), les ports 80 et 443 libres et, pour un accès depuis Internet, un nom de domaine qui pointe vers ce serveur.
 
 ```bash
-docker compose up -d --build
+git clone https://github.com/aathiaw/DUE-DILLIGENCE-SOFYTWARE.git veritas && cd veritas
 ```
 
-**Utiliser une base PostgreSQL existante ou hébergée** (Supabase, Neon, serveur interne) :
+```bash
+sudo ./installer.sh
+```
+
+Le script demande l'adresse du site et le type d'accès, génère les mots de passe et la clé de chiffrement, puis crée le compte administrateur avant d'ouvrir le site. Il installe PostgreSQL, l'application et un proxy HTTPS.
+
+- **Accès par Internet :** le certificat HTTPS est obtenu et renouvelé automatiquement.
+- **Réseau interne :** le serveur crée son propre certificat. Pour éviter l'avertissement du navigateur, installez ce certificat racine sur les postes :
+
+```bash
+sudo docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > veritas-racine.crt
+```
+
+Copiez le fichier `.env` en lieu sûr, hors du serveur. Il contient la clé des pièces déposées.
+
+### Premiers réglages
+
+1. Dans **Référentiel**, importez au moins une liste de sanctions et notez les pays où vous travaillez.
+2. Dans **Utilisateurs**, créez un analyste et un valideur : une même personne ne peut pas instruire et valider un dossier.
+3. Dans **Mon compte**, activez la double authentification.
+
+### Sauvegarder et restaurer
+
+```bash
+sudo ./sauvegarder.sh
+```
+
+La sauvegarde contient la base et les pièces chiffrées, dans `sauvegardes/`. Celles de plus de 30 jours sont supprimées. Copiez-les aussi sur une autre machine. Pour une sauvegarde chaque nuit à 2 h, ajoutez cette ligne avec `sudo crontab -e`, en adaptant le chemin :
+
+```
+0 2 * * * /opt/veritas/sauvegarder.sh >> /var/log/veritas-sauvegarde.log 2>&1
+```
+
+La restauration remplace toutes les données actuelles, après confirmation :
+
+```bash
+sudo ./restaurer.sh sauvegardes/veritas-AAAAMMJJ-HHMMSS
+```
+
+### Mettre à jour
+
+Faites une sauvegarde, puis :
+
+```bash
+git pull && sudo ./installer.sh
+```
+
+## Sans Docker
+
+L'application utilise PostgreSQL dès que `DATABASE_URL` est défini, et crée ses tables au premier démarrage. Sans cette variable, elle utilise un fichier SQLite local. Les données d'un fichier SQLite ne sont pas transférées vers PostgreSQL.
 
 ```bash
 DATABASE_URL="postgresql://utilisateur:motdepasse@serveur:5432/veritas?sslmode=require" uvicorn app.main:app --port 8000
 ```
 
-Le contenu des pièces déposées reste dans `DD_DATA_DIR`, pas dans la base. Sauvegardez les deux :
-
-```bash
-docker compose exec base pg_dump -U veritas veritas > veritas.sql
-```
-
-Les données d'un fichier SQLite existant ne sont pas transférées vers PostgreSQL.
+Créez le compte administrateur avec `python -m app.admin` avant d'exposer l'application : sinon, la première personne à ouvrir la page peut le créer.
 
 | Variable | Rôle |
 |---|---|

@@ -1,0 +1,9 @@
+{
+	default_sni {$VERITAS_ADRESSE}
+}
+
+{$VERITAS_ADRESSE} {
+	{$VERITAS_TLS}
+	encode gzip
+	reverse_proxy application:8000
+}

@@ -1,3 +1,5 @@
+name: veritas
+
 services:
   base:
     image: postgres:17-alpine
@@ -5,11 +7,11 @@ services:
     environment:
       POSTGRES_DB: veritas
       POSTGRES_USER: veritas
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copiez .env.exemple vers .env et renseignez POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Lancez ./installer.sh}
     volumes:
       - base:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U veritas -d veritas"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U veritas -d veritas"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -22,13 +24,37 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://veritas:${POSTGRES_PASSWORD}@base:5432/veritas
-      DD_CLE_DOCUMENTS: ${DD_CLE_DOCUMENTS:-}
-      DD_HTTPS: ${DD_HTTPS:-0}
-    ports:
-      - "127.0.0.1:8000:8000"
+      DD_CLE_DOCUMENTS: ${DD_CLE_DOCUMENTS:?Lancez ./installer.sh}
+      DD_HTTPS: "1"
+      # Port non publié : seul le proxy joint l'application, son en-tête d'adresse client est donc fiable.
+      FORWARDED_ALLOW_IPS: "*"
     volumes:
       - pieces:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/etat', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 2s
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      application:
+        condition: service_healthy
+    environment:
+      VERITAS_ADRESSE: ${VERITAS_ADRESSE:?Lancez ./installer.sh}
+      VERITAS_TLS: ${VERITAS_TLS:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificats:/data
 
 volumes:
   base:
   pieces:
+  certificats:
