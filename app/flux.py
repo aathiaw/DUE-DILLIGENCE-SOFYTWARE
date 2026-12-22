@@ -36,16 +36,19 @@ def analyser(op: dict, autres: list[dict], tiers: dict, personnes: list[dict], n
     return signaux
 
 
-def reanalyser(c, tiers: dict, personnes: list[dict], notes_pays: dict, seuil_pays: int):
-    """Recalcule tous les signaux du tiers. Les avis déjà rendus ne sont pas remis en cause."""
-    ops = [dict(o) for o in c.execute("SELECT * FROM operations WHERE tiers_id=?", (tiers["id"],))]
+def reanalyser(c, tiers: dict, ops: list[dict], personnes: list[dict], notes_pays: dict, seuil_pays: int) -> bool:
+    """Recalcule tous les signaux du tiers et indique si l'un d'eux a changé. Les avis déjà rendus ne sont pas remis en cause."""
+    change = False
     for o in ops:
         signaux = analyser(o, [a for a in ops if a["id"] != o["id"]], tiers, personnes, notes_pays, seuil_pays)
         points = min(100, sum(R.SIGNAUX_FLUX[s][1] for s in signaux))
         statut = o["statut"]
         if statut in ("normale", "a_examiner"):
             statut = "a_examiner" if points >= R.SEUIL_SIGNAL_FLUX else "normale"
-        c.execute("UPDATE operations SET signaux=?, points=?, statut=? WHERE id=?", (json.dumps(signaux), points, statut, o["id"]))
+        if (signaux, points, statut) != (o["signaux"], o["points"], o["statut"]):
+            c.execute("UPDATE operations SET signaux=?, points=?, statut=? WHERE id=?", (json.dumps(signaux), points, statut, o["id"]))
+            change = True
+    return change
 
 
 COLONNES = ["date", "sens", "montant", "devise", "contrepartie", "pays", "mode", "motif", "justificatif"]

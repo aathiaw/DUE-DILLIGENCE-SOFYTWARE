@@ -3,6 +3,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from . import base, filtrage, flux, metier, osint, scoring
+from . import base, filtrage, flux, metier, osint, scoring, sgbd
 from . import referentiel as R
 from .base import ecriture, journaliser, lecture, maintenant
 
@@ -32,6 +33,7 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 async def cycle(_):
     base.initialiser()
     yield
+    sgbd.fermer()
 
 
 app = FastAPI(title="Veritas : due diligence", lifespan=cycle, docs_url=None, redoc_url=None, openapi_url=None)
@@ -236,6 +238,13 @@ def _ouvrir_session(c, reponse: Response, uid: int):
     reponse.set_cookie("veritas", jeton, httponly=True, samesite="strict", secure=os.environ.get("DD_HTTPS") == "1", path="/")
 
 
+@app.exception_handler(sgbd.psycopg.OperationalError)
+@app.exception_handler(sgbd.PoolTimeout)
+async def base_absente(_, e):
+    logging.getLogger("uvicorn.error").error("Base de données injoignable : %s", type(e).__name__)
+    return JSONResponse({"detail": "La base de données ne répond pas. Réessayez dans un instant."}, 503)
+
+
 @app.get("/api/etat")
 def etat():
     with lecture() as c:
@@ -263,7 +272,7 @@ def connexion(request: Request, reponse: Response, email: Annotated[str, Body(ma
     if len(recents) >= 5:
         raise HTTPException(429, "Trop de tentatives. Réessayez dans 5 minutes.")
     with ecriture() as c:
-        u = c.execute("SELECT * FROM utilisateurs WHERE email=? AND actif=1", (email.strip(),)).fetchone()
+        u = c.execute("SELECT * FROM utilisateurs WHERE lower(email)=lower(?) AND actif=1", (email.strip(),)).fetchone()
         bon = base.verifier_mdp(mdp, u["mdp"] if u else _LEURRE) and u is not None
         if bon and u["totp_actif"]:
             if not code:
@@ -293,7 +302,7 @@ def deconnexion(request: Request, reponse: Response):
 @app.get("/api/session")
 def session(u: Tous):
     with lecture() as c:
-        n, crit = c.execute("SELECT COUNT(*), COALESCE(SUM(niveau=4),0) FROM alertes WHERE statut!='cloture'").fetchone()
+        n, crit = c.execute("SELECT COUNT(*), COALESCE(SUM(CASE WHEN niveau=4 THEN 1 ELSE 0 END),0) FROM alertes WHERE statut!='cloture'").fetchone()
         gens = metier.lignes(c, "SELECT id, nom, role FROM utilisateurs WHERE actif=1 ORDER BY nom")
         ref = R.public()
         ref["notes_pays"] = metier.notes_pays(c)
@@ -335,7 +344,7 @@ def activer_mfa(u: Tous, code: Annotated[str, Body(embed=True, max_length=10)]):
 
 
 def _creer_utilisateur(c, d: UtilisateurIn) -> int:
-    if c.execute("SELECT 1 FROM utilisateurs WHERE email=?", (d.email,)).fetchone():
+    if c.execute("SELECT 1 FROM utilisateurs WHERE lower(email)=lower(?)", (d.email,)).fetchone():
         raise HTTPException(409, "Cette adresse est déjà utilisée.")
     return c.execute("INSERT INTO utilisateurs(email,nom,role,mdp,cree_le) VALUES(?,?,?,?,?)",
                      (d.email, d.nom, d.role, base.hacher_mdp(d.mdp), maintenant())).lastrowid
@@ -572,7 +581,7 @@ def repondre(tid: int, qid: Annotated[str, _parmi({q[0] for q in R.QUESTIONS})],
         x = _dossier_editable(c, tid)
         if d.reponse in ("na", "non") and len(d.commentaire) < 3:
             raise HTTPException(422, "Justifiez les réponses « Non » et « Sans objet ».")
-        c.execute("INSERT INTO reponses VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET reponse=excluded.reponse, commentaire=excluded.commentaire",
+        c.execute("INSERT INTO reponses VALUES(?,?,?,?) ON CONFLICT(dossier_id,question) DO UPDATE SET reponse=excluded.reponse, commentaire=excluded.commentaire",
                   (x["ouvert"]["id"], qid, d.reponse, d.commentaire))
         journaliser(c, u["email"], "Réponse au questionnaire", tid, question=qid, **d.model_dump())
         metier.actualiser(c, tid)
@@ -968,7 +977,7 @@ def supprimer_liste(lid: int, u: Pilote):
 @app.put("/api/reglages/seuil")
 def regler_seuil(u: Admin, seuil: Annotated[int, Body(embed=True, ge=70, le=100)]):
     with ecriture() as c:
-        c.execute("INSERT INTO reglages VALUES('seuil',?) ON CONFLICT DO UPDATE SET valeur=excluded.valeur", (str(seuil),))
+        c.execute("INSERT INTO reglages VALUES('seuil',?) ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur", (str(seuil),))
         n = _refiltrer(c)
         journaliser(c, u["email"], "Réglage du seuil de filtrage", seuil=seuil)
     return {"nouvelles": n}
@@ -977,7 +986,7 @@ def regler_seuil(u: Admin, seuil: Annotated[int, Body(embed=True, ge=70, le=100)
 @app.put("/api/reglages/modele")
 def regler_modele(d: ModeleRisque, u: Pilote):
     with ecriture() as c:
-        c.execute("INSERT INTO reglages VALUES('modele',?) ON CONFLICT DO UPDATE SET valeur=excluded.valeur", (d.model_dump_json(),))
+        c.execute("INSERT INTO reglages VALUES('modele',?) ON CONFLICT(cle) DO UPDATE SET valeur=excluded.valeur", (d.model_dump_json(),))
         journaliser(c, u["email"], "Modification du modèle de scoring", **d.model_dump())
         metier.actualiser_tout(c)
     return {"ok": True}
@@ -997,7 +1006,7 @@ def noter_pays(code: Pays, u: Pilote, note: Annotated[int, Body(ge=0, le=100)], 
 def journal(_: Pilote, qui: str = "", du: str = "", au: str = "", q: str = ""):
     with lecture() as c:
         l = metier.lignes(c, "SELECT a.id, a.quand, a.qui, a.action, a.tiers_id, a.detail, t.nom AS tiers FROM audit a LEFT JOIN tiers t ON t.id=a.tiers_id "
-                          "WHERE (?='' OR a.qui=?) AND (?='' OR a.quand>=?) AND (?='' OR substr(a.quand,1,10)<=?) AND (?='' OR instr(lower(a.action),lower(?))) "
+                          "WHERE (?='' OR a.qui=?) AND (?='' OR a.quand>=?) AND (?='' OR substr(a.quand,1,10)<=?) AND (?='' OR instr(lower(a.action),lower(?))>0) "
                           "ORDER BY a.id DESC LIMIT 1000", qui, qui, du, du, au, au, q, q)
         return {"lignes": l, "auteurs": [r[0] for r in c.execute("SELECT DISTINCT qui FROM audit ORDER BY qui")],
                 "controle": base.verifier_journal(c), "chiffrement": _coffre() is not None}
@@ -1029,8 +1038,9 @@ def exporter(quoi: Literal["tiers", "alertes", "actions", "journal", "zones"], u
         if quoi == "journal":
             return _csv(quoi, ["N°", "Date (UTC)", "Auteur", "Action", "Tiers n°", "Détail", "Empreinte"],
                         c.execute("SELECT id, quand, qui, action, tiers_id, detail, empreinte FROM audit ORDER BY id").fetchall())
+        ctxs = metier.actualiser_tout(c)
         nb = metier.nb_alertes(c)
-        res = [metier.resume(metier.contexte(c, r[0]), nb.get(r[0], 0)) for r in c.execute("SELECT id FROM tiers ORDER BY nom").fetchall()]
+        res = [metier.resume(x, nb.get(x["tiers"]["id"], 0)) for x in ctxs]
     if quoi == "tiers":
         return _csv(quoi, ["Nom", "Type", "Immatriculation", "Pays", "Secteur", "Relation", "Statut", "Score", "Risque", "Surveillance renforcée", "Alertes ouvertes", "Prochaine revue", "Responsable"],
                     [(t["nom"], R.TYPES_TIERS[t["type"]], t["immatriculation"], t["pays"], R.SECTEURS[t["secteur"]][0], R.RELATIONS[t["relation"]][0], R.STATUTS_TIERS[t["statut"]], t["score"],

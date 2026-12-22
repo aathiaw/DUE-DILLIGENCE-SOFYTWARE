@@ -24,15 +24,35 @@ La deuxième commande affiche les comptes et leur mot de passe. Ouvrez ensuite h
 2. Dans **Référentiel**, importez au moins une liste de sanctions et notez les pays où vous travaillez.
 3. Dans **Utilisateurs**, créez un analyste et un valideur : une même personne ne peut pas instruire et valider un dossier.
 
-Avec Docker :
+## Base de données
+
+L'application utilise PostgreSQL dès que `DATABASE_URL` est défini, et crée ses tables au premier démarrage. Sans cette variable, elle utilise un fichier SQLite local, pratique pour un essai.
+
+**Tout installer avec Docker** (base et application) : copiez `.env.exemple` vers `.env`, renseignez le mot de passe, puis lancez :
 
 ```bash
-docker build -t veritas . && docker run -p 8000:8000 -v veritas:/data -e DD_HTTPS=1 -e DD_CLE_DOCUMENTS="..." veritas
+docker compose up -d --build
 ```
+
+**Utiliser une base PostgreSQL existante ou hébergée** (Supabase, Neon, serveur interne) :
+
+```bash
+DATABASE_URL="postgresql://utilisateur:motdepasse@serveur:5432/veritas?sslmode=require" uvicorn app.main:app --port 8000
+```
+
+Le contenu des pièces déposées reste dans `DD_DATA_DIR`, pas dans la base. Sauvegardez les deux :
+
+```bash
+docker compose exec base pg_dump -U veritas veritas > veritas.sql
+```
+
+Les données d'un fichier SQLite existant ne sont pas transférées vers PostgreSQL.
 
 | Variable | Rôle |
 |---|---|
-| `DD_DATA_DIR` | Dossier de la base SQLite et des données (`./data` par défaut). À sauvegarder. |
+| `DATABASE_URL` | Adresse de la base PostgreSQL. Absente : fichier SQLite dans `DD_DATA_DIR`. |
+| `DD_CONNEXIONS` | Nombre maximal de connexions à PostgreSQL (10 par défaut). |
+| `DD_DATA_DIR` | Dossier des pièces déposées et du fichier SQLite (`./data` par défaut). À sauvegarder. |
 | `DD_HTTPS=1` | Cookie de session réservé au HTTPS. À activer derrière un proxy HTTPS ; la connexion échoue en HTTP simple. |
 | `DD_CLE_DOCUMENTS` | Clé de chiffrement des pièces. Sans elle, les pièces sont stockées en clair. Sa perte rend les pièces illisibles. |
 
@@ -62,10 +82,16 @@ Les poids, seuils, questions et délais d'alerte sont des propositions à faire 
 
 - La recherche OSINT envoie le nom saisi à GDELT, Wikipédia, GLEIF, l'annuaire des entreprises français et Internet Archive.
 - Non inclus : synthèse par IA, cybersécurité, investigations et forensic, veille des réseaux sociaux, OCR et biométrie, SSO, téléchargement automatique des listes, cloisonnement par unité.
-- SQLite convient à une instance unique.
+- Prévu pour un seul processus d'application : le blocage après cinq échecs de connexion est compté en mémoire.
 
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt && pytest
+```
+
+Pour les exécuter aussi sur PostgreSQL, indiquez une base de test. Chaque test y crée puis supprime son propre schéma :
+
+```bash
+DD_TEST_POSTGRES=postgresql://postgres@localhost:5432/veritas_test pytest
 ```

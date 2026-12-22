@@ -1,11 +1,14 @@
 """Filtrage nominatif contre les listes importées (sanctions, PPE, listes internes)."""
 import csv
 import io
+import os
 import re
 import threading
 import unicodedata
 
 from rapidfuzz import fuzz, process
+
+from . import sgbd
 
 SEUIL_DEFAUT = 85
 _TRANSLIT = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "æ": "ae", "œ": "oe", "ı": "i", "ð": "d", "þ": "th"})
@@ -94,7 +97,7 @@ class Index:
         self._ids: list[int] = []
 
     def _charger(self, c):
-        version = (c.execute("PRAGMA database_list").fetchone()[2],
+        version = (sgbd.url_postgres() or os.environ.get("DD_DATA_DIR"),
                    *c.execute("SELECT COALESCE(MAX(id),0), COUNT(*) FROM listes").fetchone())
         with self._verrou:
             if version != self._version:
@@ -135,12 +138,14 @@ def enregistrer_liste(c, nom: str, categorie: str, demo: bool, entrees: list[dic
     c.execute("DELETE FROM listes WHERE nom=?", (nom,))
     lid = c.execute("INSERT INTO listes(nom,categorie,demo,nb,importe_le) VALUES(?,?,?,?,?)",
                     (nom, categorie, demo, len(entrees), horodatage)).lastrowid
-    for e in entrees:
-        eid = c.execute("INSERT INTO liste_entrees(liste_id,ref,nom,alias,pays,naissance,motif,type) VALUES(?,?,?,?,?,?,?,?)",
-                        (lid, e["ref"], e["nom"], "; ".join(e["alias"])[:2000], e["pays"], e["naissance"], e["motif"][:1000],
-                         e["type"])).lastrowid
-        normes = {n for n in map(normaliser, [e["nom"], *e["alias"]]) if len(n) >= 3}
-        c.executemany("INSERT INTO liste_noms(entree_id,norme) VALUES(?,?)", [(eid, n) for n in normes])
+    # Insertion groupée : une liste officielle compte des dizaines de milliers d'entrées.
+    premier = c.execute("SELECT COALESCE(MAX(id),0)+1 FROM liste_entrees").fetchone()[0]
+    c.executemany("INSERT INTO liste_entrees(id,liste_id,ref,nom,alias,pays,naissance,motif,type) VALUES(?,?,?,?,?,?,?,?,?)",
+                  [(i, lid, e["ref"], e["nom"], "; ".join(e["alias"])[:2000], e["pays"], e["naissance"], e["motif"][:1000], e["type"])
+                   for i, e in enumerate(entrees, premier)])
+    c.executemany("INSERT INTO liste_noms(entree_id,norme) VALUES(?,?)",
+                  [(i, n) for i, e in enumerate(entrees, premier)
+                   for n in sorted({n for n in map(normaliser, [e["nom"], *e["alias"]]) if len(n) >= 3})])
     return lid
 
 

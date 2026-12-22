@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from . import flux, scoring
 from . import referentiel as R
 from .base import maintenant
+from .filtrage import normaliser
 
 OUVERTS = ("en_cours", "en_validation")
 
@@ -35,26 +36,49 @@ def jours_ouvres(debut: str, fin: str) -> int:
     return sum((d + timedelta(days=i + 1)).weekday() < 5 for i in range((f - d).days))
 
 
-def contexte(c, tid: int, m: dict | None = None, np: dict | None = None) -> dict | None:
-    r = c.execute("SELECT t.*, u.nom AS responsable FROM tiers t LEFT JOIN utilisateurs u ON u.id=t.responsable_id "
-                  "WHERE t.id=?", (tid,)).fetchone()
-    if not r:
+_TABLES = {
+    "tiers": "SELECT t.*, t.id AS cle_tiers, u.nom AS responsable FROM tiers t LEFT JOIN utilisateurs u ON u.id=t.responsable_id {} ORDER BY t.id",
+    "personnes": "SELECT t.*, t.tiers_id AS cle_tiers FROM personnes t {} ORDER BY t.id",
+    "documents": "SELECT t.*, t.tiers_id AS cle_tiers FROM documents t {} ORDER BY t.id DESC",
+    "mentions": "SELECT t.*, t.tiers_id AS cle_tiers FROM mentions t {} ORDER BY t.date_fait DESC, t.id DESC",
+    "operations": "SELECT t.*, t.tiers_id AS cle_tiers FROM operations t {} ORDER BY t.date DESC, t.id DESC",
+    "actions": "SELECT t.*, t.tiers_id AS cle_tiers FROM actions t {} ORDER BY t.statut DESC, t.echeance, t.id",
+    "hits": "SELECT t.*, t.tiers_id AS cle_tiers FROM hits t {} ORDER BY t.score DESC, t.id",
+    "alertes": "SELECT t.*, t.tiers_id AS cle_tiers FROM alertes t {}",
+    "dossiers": "SELECT t.*, t.tiers_id AS cle_tiers, a.nom AS cree_par_nom, s.nom AS soumis_par_nom, v.nom AS decide_par_nom "
+                "FROM dossiers t JOIN utilisateurs a ON a.id=t.cree_par LEFT JOIN utilisateurs s ON s.id=t.soumis_par "
+                "LEFT JOIN utilisateurs v ON v.id=t.decide_par {} ORDER BY t.id DESC",
+    "reponses": "SELECT t.dossier_id, t.dossier_id AS cle_tiers, t.question, t.reponse, t.commentaire FROM reponses t JOIN dossiers d ON d.id=t.dossier_id {}",
+    "dispenses": "SELECT t.dossier_id, t.dossier_id AS cle_tiers, t.piece, t.motif FROM dispenses t JOIN dossiers d ON d.id=t.dossier_id {}",
+}
+
+
+def charger(c, tid: int | None = None) -> dict[str, dict[int, list[dict]]]:
+    """Lit un tiers, ou tous, avec un nombre fixe de requêtes. Lignes groupées par tiers (par dossier pour les réponses et dispenses)."""
+    res = {}
+    for table, sql in _TABLES.items():
+        cle = {"tiers": "t.id", "reponses": "d.tiers_id", "dispenses": "d.tiers_id"}.get(table, "t.tiers_id")
+        groupes = res[table] = {}
+        for l in lignes(c, sql.format("" if tid is None else f"WHERE {cle}=?"), *([] if tid is None else [tid])):
+            groupes.setdefault(l.pop("cle_tiers"), []).append(l)
+    return res
+
+
+def contexte(c, tid: int, m: dict | None = None, np: dict | None = None, donnees: dict | None = None) -> dict | None:
+    donnees = donnees or charger(c, tid)
+    if tid not in donnees["tiers"]:
         return None
-    t = dict(r)
+    t = dict(donnees["tiers"][tid][0])
     t["pays_operation"] = json.loads(t["pays_operation"])
     ctx = {"tiers": t}
-    for table, ordre in (("personnes", "id"), ("documents", "id DESC"), ("mentions", "date_fait DESC, id DESC"),
-                         ("operations", "date DESC, id DESC"), ("actions", "statut DESC, echeance"), ("hits", "score DESC")):
-        ctx[table] = lignes(c, f"SELECT * FROM {table} WHERE tiers_id=? ORDER BY {ordre}", tid)
-    for o in ctx["operations"]:
-        o["signaux"] = json.loads(o["signaux"])
-    ctx["dossiers"] = lignes(c, "SELECT d.*, a.nom AS cree_par_nom, s.nom AS soumis_par_nom, v.nom AS decide_par_nom "
-                             "FROM dossiers d JOIN utilisateurs a ON a.id=d.cree_par LEFT JOIN utilisateurs s ON s.id=d.soumis_par "
-                             "LEFT JOIN utilisateurs v ON v.id=d.decide_par WHERE d.tiers_id=? ORDER BY d.id DESC", tid)
-    for d in ctx["dossiers"]:
-        d["instantane"] = json.loads(d["instantane"]) if d["instantane"] else None
-        d["reponses"] = {x["question"]: x for x in lignes(c, "SELECT question, reponse, commentaire FROM reponses WHERE dossier_id=?", d["id"])}
-        d["dispenses"] = dict(c.execute("SELECT piece, motif FROM dispenses WHERE dossier_id=?", (d["id"],)).fetchall())
+    for table in ("personnes", "documents", "mentions", "actions", "hits"):
+        ctx[table] = donnees[table].get(tid, [])
+    ctx["operations"] = [o | {"signaux": json.loads(o["signaux"])} for o in donnees["operations"].get(tid, [])]
+    ctx["dossiers"] = [d | {
+        "instantane": json.loads(d["instantane"]) if d["instantane"] else None,
+        "reponses": {x["question"]: {k: x[k] for k in ("question", "reponse", "commentaire")} for x in donnees["reponses"].get(d["id"], [])},
+        "dispenses": {x["piece"]: x["motif"] for x in donnees["dispenses"].get(d["id"], [])},
+    } for d in donnees["dossiers"].get(tid, [])]
     ctx["ouvert"] = next((d for d in ctx["dossiers"] if d["statut"] in OUVERTS), None)
     ctx["decide"] = next((d for d in ctx["dossiers"] if d["decide_le"]), None)
     m, np = m or modele(c), np if np is not None else notes_pays(c)
@@ -160,15 +184,15 @@ def _alertes_attendues(ctx) -> dict[str, tuple]:
     return a
 
 
-def actualiser(c, tid: int, m=None, np=None) -> dict:
+def actualiser(c, tid: int, m=None, np=None, donnees=None) -> dict:
     """Recalcule les signaux de flux et synchronise le registre des alertes du tiers."""
     m, np = m or modele(c), np if np is not None else notes_pays(c)
-    ctx = contexte(c, tid, m, np)
-    if ctx["operations"]:
-        flux.reanalyser(c, ctx["tiers"], ctx["personnes"], np, m["seuils"]["eleve"])
+    donnees = donnees or charger(c, tid)
+    ctx = contexte(c, tid, m, np, donnees)
+    if flux.reanalyser(c, ctx["tiers"], ctx["operations"], ctx["personnes"], np, m["seuils"]["eleve"]):
         ctx = contexte(c, tid, m, np)
     attendues, quand = _alertes_attendues(ctx), maintenant()
-    existantes = {x["cle"]: x for x in lignes(c, "SELECT * FROM alertes WHERE tiers_id=?", tid)}
+    existantes = {x["cle"]: x for x in donnees["alertes"].get(tid, [])}
     for cle, (niveau, cat, titre) in attendues.items():
         e = existantes.get(cle)
         if not e:
@@ -187,8 +211,9 @@ def actualiser(c, tid: int, m=None, np=None) -> dict:
 
 
 def actualiser_tout(c) -> list[dict]:
-    m, np = modele(c), notes_pays(c)
-    return [actualiser(c, r[0], m, np) for r in c.execute("SELECT id FROM tiers ORDER BY nom COLLATE NOCASE").fetchall()]
+    m, np, donnees = modele(c), notes_pays(c), charger(c)
+    ordre = sorted(donnees["tiers"], key=lambda i: normaliser(donnees["tiers"][i][0]["nom"]))
+    return [actualiser(c, i, m, np, donnees) for i in ordre]
 
 
 def resume(ctx, alertes: int = 0) -> dict:

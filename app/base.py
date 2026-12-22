@@ -1,4 +1,4 @@
-"""Accès SQLite, schéma, mots de passe et journal d'audit chaîné."""
+"""Schéma, transactions, mots de passe et journal d'audit chaîné."""
 import base64
 import hashlib
 import hmac
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import referentiel as R
+from . import sgbd
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS utilisateurs(
@@ -84,6 +85,7 @@ CREATE TABLE IF NOT EXISTS reglages(cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY AUTOINCREMENT, quand TEXT NOT NULL, qui TEXT NOT NULL, action TEXT NOT NULL, tiers_id INTEGER,
   detail TEXT NOT NULL, precedent TEXT NOT NULL, empreinte TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS u_email ON utilisateurs(lower(email));
 CREATE INDEX IF NOT EXISTS i_personnes ON personnes(tiers_id);
 CREATE INDEX IF NOT EXISTS i_dossiers ON dossiers(tiers_id);
 CREATE INDEX IF NOT EXISTS i_documents ON documents(tiers_id);
@@ -114,19 +116,35 @@ def _connexion() -> sqlite3.Connection:
 
 
 def initialiser():
+    url = sgbd.url_postgres()
+    if url:
+        with sgbd.groupe(url).connection() as pg:
+            pg.execute("SELECT pg_advisory_xact_lock(%s)", (sgbd.VERROU,))
+            pg.execute(sgbd.schema_postgres(SCHEMA))
+            _valeurs_initiales(sgbd.Connexion(pg))
+        return
     c = _connexion()
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
+    _valeurs_initiales(c)
+    c.close()
+
+
+def _valeurs_initiales(c):
     if not c.execute("SELECT 1 FROM reglages WHERE cle='initialise'").fetchone():
         c.executemany("INSERT INTO notes_pays VALUES(?,?,?,?)",
                       [(k, v, "GAFI, appel à l'action (valeur initiale à vérifier)", maintenant())
                        for k, v in R.PAYS_INITIAUX.items()])
         c.execute("INSERT INTO reglages VALUES('initialise','1')")
-    c.close()
 
 
 @contextmanager
 def lecture():
+    url = sgbd.url_postgres()
+    if url:
+        with sgbd.groupe(url).connection() as pg:
+            yield sgbd.Connexion(pg)
+        return
     c = _connexion()
     try:
         yield c
@@ -137,6 +155,12 @@ def lecture():
 @contextmanager
 def ecriture():
     """Transaction exclusive : tout est enregistré, journal compris, ou rien."""
+    url = sgbd.url_postgres()
+    if url:
+        with sgbd.groupe(url).connection() as pg:  # valide en sortie, annule en cas d'erreur
+            pg.execute("SELECT pg_advisory_xact_lock(%s)", (sgbd.VERROU,))
+            yield sgbd.Connexion(pg)
+        return
     c = _connexion()
     try:
         c.execute("BEGIN IMMEDIATE")
@@ -168,6 +192,7 @@ def _empreinte(*parties) -> str:
 def journaliser(c, qui: str, action: str, tiers_id: int | None = None, **detail):
     der = c.execute("SELECT empreinte FROM audit ORDER BY id DESC LIMIT 1").fetchone()
     precedent = der[0] if der else ""
+    qui = qui.replace("\0", "")
     quand, texte = maintenant(), json.dumps(detail, ensure_ascii=False, sort_keys=True)
     c.execute("INSERT INTO audit(quand,qui,action,tiers_id,detail,precedent,empreinte) VALUES(?,?,?,?,?,?,?)",
               (quand, qui, action, tiers_id, texte, precedent, _empreinte(precedent, quand, qui, action, tiers_id, texte)))
