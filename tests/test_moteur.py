@@ -58,9 +58,9 @@ def db(tmp_path, monkeypatch):
 
 def test_filtrage_conserve_les_decisions(db):
     with base.ecriture() as c:
-        c.execute("INSERT INTO tiers(nom,alias,type,immatriculation,pays,pays_operation,secteur,relation,exposition_publique,"
-                  "enjeu,structure,description,cree_le) VALUES('Jean Dupont','','personne','','SN','[]','tech','client',"
-                  "'aucune','faible','simple','','x')")
+        c.execute("INSERT INTO tiers(nom,alias,type,forme,immatriculation,pays,pays_operation,secteur,relation,exposition_publique,"
+                  "enjeu,structure,description,statut_le,cree_le) VALUES('Jean Dupont','','personne','','','SN','[]','tech','client',"
+                  "'aucune','faible','simple','','x','x')")
         assert not filtrage.filtrer_tiers(c, 1, "t")["execute"]
         liste = filtrage.lire_liste(b"id,name\n1,Dupont Jean Pierre\n2,Marie Autre\n")
         filtrage.enregistrer_liste(c, "L", "sanction", False, liste, "t")

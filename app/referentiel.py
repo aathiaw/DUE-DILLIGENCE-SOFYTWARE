@@ -6,6 +6,7 @@ Toutes les notes de risque vont de 0 (aucun risque) à 100 (risque maximal).
 
 ROLES = {
     "admin": "Administrateur",
+    "direction": "Direction",
     "valideur": "Valideur conformité",
     "analyste": "Analyste",
     "lecteur": "Lecteur",
@@ -16,11 +17,15 @@ TYPES_TIERS = {"entreprise": "Entreprise", "association": "Association / ONG",
 
 RELATIONS = {  # libellé, note
     "client": ("Client", 30),
-    "fournisseur": ("Fournisseur / sous-traitant", 40),
+    "fournisseur": ("Fournisseur", 40),
+    "prestataire": ("Prestataire", 40),
+    "organisation": ("Organisation partenaire", 45),
     "partenaire": ("Partenaire commercial", 50),
+    "reseau": ("Membre stratégique du réseau", 55),
+    "investisseur": ("Investisseur", 65),
     "beneficiaire": ("Bénéficiaire de don / mécénat", 65),
-    "cible": ("Cible d'acquisition / coentreprise", 70),
-    "intermediaire": ("Intermédiaire / agent / apporteur d'affaires", 90),
+    "representant": ("Représentant, mandataire ou consultant", 80),
+    "intermediaire": ("Intermédiaire / apporteur d'affaires", 90),
 }
 
 SECTEURS = {
@@ -60,8 +65,10 @@ STRUCTURES = {
     "opaque": ("Complexe ou opaque (trust, prête-nom, offshore)", 95),
 }
 
-# Pondération des facteurs de risque inhérent (total = 100)
+# Pondération par défaut des facteurs de risque inhérent (total = 100), modifiable dans l'application
 POIDS = {"pays": 25, "public": 20, "relation": 15, "secteur": 15, "structure": 15, "enjeu": 10}
+# Seuils par défaut : passage à modéré, élevé, critique. Modifiables dans l'application
+SEUILS = {"modere": 30, "eleve": 60, "critique": 80}
 
 # Réduction maximale du risque inhérent apportée par des contrôles parfaits
 REDUCTION_MAX_CONTROLES = 0.40
@@ -73,12 +80,15 @@ NOTE_PAYS_DEFAUT = 50
 # par l'administrateur : ces listes sont révisées plusieurs fois par an.
 PAYS_INITIAUX = {"KP": 100, "IR": 100, "MM": 100}
 
-BANDES = [  # seuil bas, clé, libellé, durée de validité de l'approbation en mois
-    (75, "critique", "Critique", 6),
-    (50, "eleve", "Élevé", 12),
-    (25, "modere", "Modéré", 24),
-    (0, "faible", "Faible", 36),
-]
+BANDES = {"faible": "Faible", "modere": "Modéré", "eleve": "Élevé", "critique": "Critique"}
+VALIDITE_MOIS = {"faible": 36, "modere": 24, "eleve": 12, "critique": 6}
+VALIDITE_SURVEILLANCE = 3  # mois, pour un tiers sous surveillance renforcée
+RECOMMANDATIONS = {
+    "faible": "Relation possible sans restriction majeure.",
+    "modere": "Relation possible avec mesures de vigilance.",
+    "eleve": "Relation soumise à validation renforcée.",
+    "critique": "Relation déconseillée ou nécessitant une décision exceptionnelle de la Direction.",
+}
 
 NIVEAUX = {"simplifiee": "Simplifiée", "standard": "Standard", "renforcee": "Renforcée"}
 RANG_NIVEAU = {"simplifiee": 1, "standard": 2, "renforcee": 3}
@@ -138,6 +148,34 @@ STATUTS_DOSSIER = {"en_cours": "En cours", "en_validation": "En validation", "ap
 CATEGORIES_LISTE = {"sanction": "Sanctions", "ppe": "Personnes politiquement exposées", "autre": "Liste interne / autre"}
 STATUTS_HIT = {"a_traiter": "À traiter", "confirme": "Confirmée", "faux_positif": "Faux positif", "obsolete": "Obsolète"}
 
+NIVEAUX_ALERTE = {4: "Critique", 3: "Élevée", 2: "Modérée", 1: "Informative"}
+DELAIS_ALERTE = {4: 1, 3: 3, 2: 10, 1: 30}  # jours pour traiter une alerte
+STATUTS_ALERTE = {"nouveau": "Nouveau", "en_revue": "En revue", "cloture": "Clôturée"}
+SENSIBILITES = {"standard": "Standard", "confidentiel": "Confidentiel"}
+CONSERVATION_ANNEES = 5  # après la fin de la relation ; à aligner sur vos obligations légales
+
+MODES_PAIEMENT = {"virement": "Virement", "cheque": "Chèque", "mobile": "Mobile money", "especes": "Espèces", "crypto": "Actif numérique"}
+STATUTS_OPERATION = {"a_examiner": "À examiner", "normale": "Sans signal", "justifiee": "Justifiée", "suspecte": "Suspecte"}
+SIGNAUX_FLUX = {  # libellé, points
+    "pays": ("Contrepartie dans une juridiction à risque", 40),
+    "pays_inconnu": ("Pays de contrepartie étranger au profil du tiers", 15),
+    "justification": ("Pas de justification économique ou de pièce", 25),
+    "mode": ("Mode de paiement à faible traçabilité", 30),
+    "contrepartie": ("Contrepartie différente du tiers et de ses personnes liées", 20),
+    "montant": ("Montant atypique (plus de 3 fois la médiane)", 25),
+    "fraction": ("Opérations similaires répétées sur 7 jours", 30),
+}
+SEUIL_SIGNAL_FLUX = 40
+
+ZONES = {
+    "UEMOA": "BJ BF CI GW ML NE SN TG", "CEDEAO": "BJ CV CI GM GH GN GW LR NG SN SL TG", "AES": "BF ML NE",
+    "CEMAC": "CM CF TD CG GQ GA", "EAC": "BI CD KE RW SO SS TZ UG",
+    "SADC": "AO BW KM CD SZ LS MG MW MU MZ NA SC ZA TZ ZM ZW", "Maghreb": "DZ LY MA MR TN",
+}
+ZONES = {k: v.split() for k, v in ZONES.items()}
+_AUTRES_AFRIQUE = "DJ EG ER ET SD ST EH".split()
+AFRIQUE = sorted({p for z in ZONES.values() for p in z} | set(_AUTRES_AFRIQUE))
+
 PAYS = ("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ "
         "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "
         "GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP "
@@ -165,7 +203,10 @@ def public() -> dict:
         "statuts_mention": STATUTS_MENTION, "statuts_tiers": STATUTS_TIERS, "statuts_dossier": STATUTS_DOSSIER,
         "categories_liste": CATEGORIES_LISTE, "statuts_hit": STATUTS_HIT, "pays": PAYS,
         "note_pays_defaut": NOTE_PAYS_DEFAUT,
-        "bandes": {b[1]: b[2] for b in reversed(BANDES)},
+        "bandes": BANDES, "recommandations": RECOMMANDATIONS,
+        "niveaux_alerte": NIVEAUX_ALERTE, "statuts_alerte": STATUTS_ALERTE, "sensibilites": SENSIBILITES,
+        "modes_paiement": MODES_PAIEMENT, "statuts_operation": STATUTS_OPERATION, "signaux_flux": lib(SIGNAUX_FLUX),
+        "zones": ZONES, "afrique": AFRIQUE,
         "pieces": {**{p[0]: p[1] for p in PIECES}, **PIECES_LIBRES},
         "questions": {q[0]: {"domaine": q[1], "texte": q[2]} for q in QUESTIONS},
     }
